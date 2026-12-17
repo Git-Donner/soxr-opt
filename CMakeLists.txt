@@ -116,14 +116,53 @@ if (WITH_OPENMP)
   endif()
 endif ()
 
-if (WITH_CR32S)
-  find_package (SIMD32)
-  set (WITH_CR32S ${SIMD32_FOUND})
+# AArch64 has its own polyphase kernels. Probe the compiler target (including
+# cross builds) instead of passing AArch32 -mfpu flags to an arm64 compiler.
+include (CheckCSourceCompiles)
+if ((WITH_CR32S OR WITH_CR64S) AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|i.86|AMD64|amd64)")
+  check_c_source_compiles ("
+    #if !defined(__aarch64__) || !defined(__ARM_NEON)
+    #error AArch64 Advanced SIMD required
+    #endif
+    #include <arm_neon.h>
+    int main(void) {
+      float64x2_t v = vdupq_n_f64(1.);
+      return vaddvq_f64(vfmaq_f64(v, v, v)) != 4.;
+    }" HAVE_ARM64_NEON)
 endif ()
 
-if (WITH_CR64S)
-  find_package (SIMD64)
-  set (WITH_CR64S ${SIMD64_FOUND})
+if (HAVE_ARM64_NEON AND (WITH_CR32S OR WITH_CR64S))
+  # The ARM kernels reuse the regular engines' FFT callbacks.
+  if (WITH_CR32S)
+    set (WITH_CR32 ON)
+  endif ()
+  if (WITH_CR64S)
+    set (WITH_CR64 ON)
+  endif ()
+  option (WITH_SVE "Build runtime-dispatched 256-bit SVE polyphase filters." ON)
+  if (WITH_SVE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set (SVE_C_FLAGS "-march=armv8-a+sve -msve-vector-bits=scalable")
+    set (SAVED_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+    set (CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} ${SVE_C_FLAGS}")
+    check_c_source_compiles ("
+      #include <sys/auxv.h>
+      #include <asm/hwcap.h>
+      #include <arm_sve.h>
+      int main(void) {
+        return !(getauxval(AT_HWCAP) & HWCAP_SVE) || svcntb() != 32;
+      }" HAVE_ARM64_SVE)
+    set (CMAKE_REQUIRED_FLAGS "${SAVED_REQUIRED_FLAGS}")
+    set (SOXR_ARM_SVE ${HAVE_ARM64_SVE})
+  endif ()
+else ()
+  if (WITH_CR32S)
+    find_package (SIMD32)
+    set (WITH_CR32S ${SIMD32_FOUND})
+  endif ()
+  if (WITH_CR64S)
+    find_package (SIMD64)
+    set (WITH_CR64S ${SIMD64_FOUND})
+  endif ()
 endif ()
 
 if (WITH_AVFFT)

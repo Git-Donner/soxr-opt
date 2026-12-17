@@ -37,6 +37,20 @@ SIMD_INLINE(void) vStorSum(double * a, v4_t b) {
 
 #endif
 
+#elif defined __aarch64__
+
+#include <arm_neon.h>
+
+typedef float64x2_t arm_vec_t;
+#define ARM_LANES    2
+#define vZero()      vdupq_n_f64(0)
+#define vMul(a,b)    vmulq_f64(a,b)
+#define vAdd(a,b)    vaddq_f64(a,b)
+#define vMac(a,b,c)  vfmaq_f64(c,a,b)
+#define vLds(a)      vdupq_n_f64(a)
+#define vLd(a)       vld1q_f64(a)
+#define vSum(a)      vaddvq_f64(a)
+
 #endif
 
 #endif

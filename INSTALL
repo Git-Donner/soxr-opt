@@ -98,9 +98,9 @@ As available on a given system, options for including up-to five resampling
 By default, these options are all set to ON.
 
 When both SIMD and non-SIMD engine variants are included, run-time selection
-is automatic (based on CPU capability) for x86 CPUs, and can be automatic for
-ARM CPUs if the 3rd-party library `libavutil' is available at libsoxr
-build-time.  Which engine has been selected for a specific configuration and
+is automatic for x86 and AArch64.  On 32-bit ARM it can be automatic if
+the 3rd-party library `libavutil' is available at libsoxr build-time.
+Which engine has been selected for a specific configuration and
 invocation of the library can be checked using example #3, which reports it.
 See also Run-time Configuration, below.
 
@@ -181,3 +181,29 @@ Additionally, the SOXR_USE_SIMD32 and SOXR_USE_SIMD64 boolean environment
 variables can be used to override automatic selection (or to provide manual
 selection where automatic selection is not available) between SIMD and
 non-SIMD engine variants.
+
+AArch64 polyphase filters
+
+The AArch64 cr32s and cr64s engines use NEON for the polyphase FIR and
+reuse the regular FFT and half-band code.  CMake also builds the matching
+regular engines for their FFT callbacks.  The SVE source is compiled
+separately on Linux when supported.  Use -DWITH_SVE=OFF to omit it.
+No global SVE compiler flags are needed.
+
+At runtime, a 256-bit SVE vector length enables SVE for non-interpolated
+FP32 and all FP64 polyphase filters.  Interpolated FP32 uses NEON to match
+the four-tap coefficient groups.  Other vector lengths use NEON.  Set
+SOXR_USE_SVE=0 to disable SVE or SOXR_USE_SIMD=0 to use the regular engines.
+SOXR_TRACE=1 reports the polyphase kernel selected during initialization.
+Some ratios (e.g. 48000 to 16000) use only the FFT path by default.
+
+From the build directory, compare single-channel throughput with the same
+quality and I/O format on the target CPU.  Repeat with recipe 6 for VHQ.
+
+    SOXR_USE_SIMD=0 tests/throughput 44100 48000 1 0 0 4
+    SOXR_USE_SIMD=1 SOXR_USE_SVE=0 tests/throughput 44100 48000 1 0 0 4
+    SOXR_USE_SIMD=1 SOXR_USE_SVE=1 tests/throughput 44100 48000 1 0 0 4
+
+Use the same CPU affinity for each run and compare repeated measurements.
+The arm-polyphase test compares streamed output with the regular engines.
+Fused operations and summation order can change the last bits of samples.

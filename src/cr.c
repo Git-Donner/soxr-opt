@@ -17,6 +17,11 @@
 
 #include "cr.h"
 
+#if SOXR_ARM_SVE
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
+
 #define num_coefs4 ((core_flags&CORE_SIMD_POLY)? ((num_coefs+3)&~3) : num_coefs)
 
 #define coef_coef(C,T,x) \
@@ -443,13 +448,36 @@ STATIC char const * _soxr_init(
     }
     multiplier = 1;
     s->fn = f1->fn;
+#if SOXR_ARM_SVE
+    if ((core_flags & CORE_SIMD_POLY) && (getauxval(AT_HWCAP) & HWCAP_SVE)) {
+      char const * e = getenv("SOXR_USE_SVE");
+      stage_fn_t sve = !e || atoi(e)?
+          _soxr_sve_poly((core_flags & CORE_DBL) != 0, order) : NULL;
+      if (sve) {
+        s->neon_fn = s->fn;
+        s->fn = sve;
+      }
+    }
+#endif
+#if defined __aarch64__
+    if (core_flags & CORE_SIMD_POLY) {
+#if SOXR_ARM_SVE
+      lsx_debug("AArch64 polyphase: %s", s->neon_fn? "SVE256" : "NEON");
+#else
+      lsx_debug("AArch64 polyphase: NEON");
+#endif
+    }
+#endif
     s->pre_post = num_coefs4 - 1;
     s->preload = ((num_coefs - 1) >> 1) + (num_coefs4 - num_coefs);
     s->n = num_coefs4;
     s->phase_bits = phase_bits;
     s->L = arbL;
-    s->use_hi_prec_clock =
-      mode>1 && (q_spec->flags & SOXR_HI_PREC_CLOCK) && !rational;
+    /* Match the clock actually compiled into poly-fir.h. Otherwise a
+     * disabled high-precision clock can leave the float path reading
+     * fixed-point step bits when the caller requests SOXR_HI_PREC_CLOCK. */
+    s->use_hi_prec_clock = WITH_HI_PREC_CLOCK && mode>1 &&
+        (q_spec->flags & SOXR_HI_PREC_CLOCK) && !rational;
 #if WITH_FLOAT_STD_PREC_CLOCK
     if (order && !s->use_hi_prec_clock) {
       s->at.flt = at;

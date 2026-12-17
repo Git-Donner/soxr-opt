@@ -10,6 +10,14 @@
 #include "data-io.h"
 #include "internal.h"
 
+#if defined __aarch64__ && defined __linux__
+  #include <sys/auxv.h>
+  #include <asm/hwcap.h>
+  #define cpu_has_neon() ((getauxval(AT_HWCAP) & HWCAP_ASIMD) != 0)
+#elif defined __aarch64__
+  #define cpu_has_neon() true
+#endif
+
 #if AVUTIL_FOUND
   #include <libavutil/cpu.h>
 #endif
@@ -245,7 +253,9 @@ soxr_io_spec_t soxr_io_spec(
 #if WITH_CR32S && WITH_CR32
   static bool cpu_has_simd32(void)
   {
-  #if defined __x86_64__ || defined _M_X64
+  #if defined __aarch64__
+    return cpu_has_neon();
+  #elif defined __x86_64__ || defined _M_X64
     return true;
   #elif defined __i386__ || defined _M_IX86
     enum {SSE = 1 << 25, SSE2 = 1 << 26};
@@ -271,7 +281,7 @@ soxr_io_spec_t soxr_io_spec(
 
 
 
-#if WITH_CR64S && WITH_CR64
+#if WITH_CR64S && WITH_CR64 && !defined __aarch64__
   #if defined __GNUC__
     #define XGETBV(type, eax_, edx_) \
       __asm__ __volatile__ ( \
@@ -309,6 +319,12 @@ soxr_io_spec_t soxr_io_spec(
     return false;
   }
 
+#endif
+
+#if WITH_CR64S && WITH_CR64
+  #if defined __aarch64__
+    #define cpu_has_simd64() cpu_has_neon()
+  #endif
   static bool should_use_simd64(void)
   {
     char const * e;

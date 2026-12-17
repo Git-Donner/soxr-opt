@@ -164,6 +164,10 @@ static half_fir_info_t const half_firs[] = {
 
 #define SIMD_NEON ((CORE_TYPE & CORE_SIMD_POLY) && DEFINED_ARM)
 
+#if defined __aarch64__ && (CORE_TYPE & CORE_SIMD_POLY)
+  #include "arm-fir.h"
+#endif
+
 
 
 #define COEFS (sample_t * __restrict)p->shared->poly_fir_coefs
@@ -270,7 +274,7 @@ static poly_fir_t const poly_firs[] = {
 
 static cr_core_t const cr_core = {
 
-#if CORE_TYPE & CORE_SIMD_POLY
+#if (CORE_TYPE & CORE_SIMD_POLY) && !defined __aarch64__
   {SIMD_ALIGNED_MALLOC, SIMD_ALIGNED_CALLOC, SIMD_ALIGNED_FREE},
 #else
   {malloc, calloc, free},
