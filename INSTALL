@@ -182,24 +182,31 @@ variables can be used to override automatic selection (or to provide manual
 selection where automatic selection is not available) between SIMD and
 non-SIMD engine variants.
 
-AArch64 polyphase filters
+AArch64 SIMD engines
 
-The AArch64 cr32s and cr64s engines use NEON for the polyphase FIR and
-reuse the regular FFT and half-band code.  CMake also builds the matching
-regular engines for their FFT callbacks.  The SVE source is compiled
-separately on Linux when supported.  Use -DWITH_SVE=OFF to omit it.
-No global SVE compiler flags are needed.
+On Linux, the default build selects cr32s for HQ and cr64s for VHQ when
+the kernel reports ASIMD support.  SOXR_USE_SIMD takes precedence over
+SOXR_USE_SIMD32 and SOXR_USE_SIMD64.  Unset these variables to test
+automatic selection.  Set SOXR_USE_SIMD=0 to use the regular engines.
+
+The cr32s engine uses NEON PFFFT for the FFT and frequency-domain
+convolution by default.  Configure with -DWITH_PFFFT=OFF to use the
+regular FFT with SIMD polyphase filters.  The cr64s engine uses the
+regular FP64 FFT.  Both engines retain the regular half-band filters.
+The SVE source is compiled separately on Linux when supported.
+Use -DWITH_SVE=OFF to omit it.  No global SVE compiler flags are needed.
 
 At runtime, a 256-bit SVE vector length enables SVE for non-interpolated
 FP32 and all FP64 polyphase filters.  Interpolated FP32 uses NEON to match
 the four-tap coefficient groups.  Other vector lengths use NEON.  Set
-SOXR_USE_SVE=0 to disable SVE or SOXR_USE_SIMD=0 to use the regular engines.
-SOXR_TRACE=1 reports the polyphase kernel selected during initialization.
-Some ratios (e.g. 48000 to 16000) use only the FFT path by default.
+SOXR_USE_SVE=0 to disable SVE.  SOXR_TRACE=1 reports the actual engine,
+the SIMD overrides and the selected FFT and polyphase kernels.  Some
+ratios (e.g. 48000 to 16000) use only the FFT path by default.
 
 From the build directory, compare single-channel throughput with the same
 quality and I/O format on the target CPU.  Repeat with recipe 6 for VHQ.
 
+    SOXR_TRACE=1 tests/throughput 44100 48000 1 0 0 4
     SOXR_USE_SIMD=0 tests/throughput 44100 48000 1 0 0 4
     SOXR_USE_SIMD=1 SOXR_USE_SVE=0 tests/throughput 44100 48000 1 0 0 4
     SOXR_USE_SIMD=1 SOXR_USE_SVE=1 tests/throughput 44100 48000 1 0 0 4

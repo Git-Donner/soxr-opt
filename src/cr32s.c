@@ -4,7 +4,9 @@
 #define RATE_CB    _soxr_rate32s_cb
 #define CORE_STR   "cr32s"
 
-#if defined __aarch64__
+#if defined SOXR_ARM_PFFFT
+#define CORE_TYPE  (CORE_SIMD_POLY|CORE_SIMD_DFT)
+#elif defined __aarch64__
 #define CORE_TYPE  (CORE_SIMD_POLY)
 #else
 #define CORE_TYPE  (CORE_SIMD_POLY|CORE_SIMD_HALF|CORE_SIMD_DFT)

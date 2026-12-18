@@ -483,6 +483,18 @@ soxr_t soxr_create(
 #endif
     memcpy(&p->control_block, control_block, sizeof(p->control_block));
 
+#if defined __aarch64__ && WITH_DEV_TRACE
+    if (_soxr_trace_level > 0) {
+      char const * simd = getenv("SOXR_USE_SIMD");
+      char const * simd32 = getenv("SOXR_USE_SIMD32");
+      char const * simd64 = getenv("SOXR_USE_SIMD64");
+      _soxr_trace("AArch64 engine: %s (ASIMD=%d, WITH_CR32S=%d, WITH_CR64S=%d, "
+          "SOXR_USE_SIMD=%s, SOXR_USE_SIMD32=%s, SOXR_USE_SIMD64=%s)",
+          soxr_engine(p), (int)cpu_has_neon(), WITH_CR32S, WITH_CR64S,
+          simd? simd : "unset", simd32? simd32 : "unset", simd64? simd64 : "unset");
+    }
+#endif
+
     if (p->num_channels && io_ratio!=0)
       error = soxr_set_io_ratio(p, io_ratio, 0);
   }

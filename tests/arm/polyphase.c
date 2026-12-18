@@ -20,6 +20,11 @@ typedef struct {
 } test_t;
 
 static test_t const cases[] = {
+  /* Ratios with no polyphase stage exercise the cr32s FFT dispatch alone. */
+  {48000, 16000, SOXR_HQ, 0, 0},
+  {24000, 16000, SOXR_HQ, 0, 0},
+  {8000, 16000, SOXR_HQ, 0, 0},
+  {32000, 16000, SOXR_HQ, 0, 0},
   {44100, 48000, SOXR_HQ, 0, 0},
   {48000, 44100, SOXR_HQ, 0, 0},
   {44100, 48000, SOXR_VHQ, 0, 0},
@@ -45,11 +50,16 @@ static int convert(test_t const * t, int mode, int dbl, double * output)
   char const * engine = dbl? (mode? "cr64s" : "cr64") : (mode? "cr32s" : "cr32");
 
   r.flags = t->interp;
-  if (setenv("SOXR_USE_SIMD", mode? "1" : "0", 1) ||
+  /* Check default engine selection independently of forced SIMD. */
+  if (mode == 3) {
+    if (unsetenv("SOXR_USE_SIMD") || unsetenv("SOXR_USE_SVE")) return 1;
+  }
+  else if (setenv("SOXR_USE_SIMD", mode? "1" : "0", 1) ||
       setenv("SOXR_USE_SVE", mode == 2? "1" : "0", 1)) return 1;
   p = soxr_create(t->in_rate, t->out_rate, CHANNELS, &error, &io, &q, &r);
   if (!p || error || strcmp(soxr_engine(p), engine)) {
-    fprintf(stderr, "Expected engine %s, error %s\n", engine, soxr_strerror(error));
+    fprintf(stderr, "Expected engine %s, got %s, error %s\n", engine,
+        p? soxr_engine(p) : "(none)", soxr_strerror(error));
     soxr_delete(p);
     return 1;
   }
@@ -74,6 +84,8 @@ int main(void)
   size_t i, j;
   int mode;
   unsetenv("SOXR_COEF_INTERP");
+  unsetenv("SOXR_USE_SIMD32");
+  unsetenv("SOXR_USE_SIMD64");
   for (i = 0; i < CHANNELS * FRAMES; ++i) {
     seed = seed * 1664525u + 1013904223u;
     input[i] = (double)seed / 4294967296. - .5;
@@ -83,7 +95,7 @@ int main(void)
     int dbl = t->recipe == SOXR_VHQ || (t->flags & SOXR_DOUBLE_PRECISION);
     double limit = dbl? 1e-12 : 1e-6;
     size_t n = (size_t)((double)FRAMES * t->out_rate / t->in_rate + .5);
-    for (mode = 0; mode <= 2; ++mode) {
+    for (mode = 0; mode <= 3; ++mode) {
       double peak = 0;
       if (convert(t, mode, dbl, mode? result : reference)) {
         fprintf(stderr, "Conversion failed for case %u mode %d\n", (unsigned)i, mode);

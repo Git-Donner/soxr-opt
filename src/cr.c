@@ -234,6 +234,10 @@ static void dft_stage_init(
     rdft_delete_setup(coef_setup);
     f->num_taps = num_taps;
     f->dft_length = dft_length;
+#if defined __aarch64__
+    lsx_debug("AArch64 FFT: %s", (core_flags & CORE_SIMD_DFT)?
+        "PFFFT NEON (FP32)" : "regular");
+#endif
     lsx_debug("fir_len=%i dft_length=%i Fp=%g Fs=%g Fn=%g att=%g %i/%i",
         num_taps, dft_length, Fp, Fs, Fn, att, L, M);
   }

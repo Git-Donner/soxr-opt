@@ -132,7 +132,7 @@ if ((WITH_CR32S OR WITH_CR64S) AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|i.8
 endif ()
 
 if (HAVE_ARM64_NEON AND (WITH_CR32S OR WITH_CR64S))
-  # The ARM kernels reuse the regular engines' FFT callbacks.
+  # Keep the regular engines available for runtime overrides and FFT fallback.
   if (WITH_CR32S)
     set (WITH_CR32 ON)
   endif ()
