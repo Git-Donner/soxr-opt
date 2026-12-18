@@ -29,9 +29,13 @@ endmacro ()
 
 macro (add_cmp_test irate orate bits)
   set (name ${bits}-bit-perfect-${irate}-${orate})
-  add_test (NAME ${name} COMMAND ${CMAKE_COMMAND} -Dbits=${bits} -DBIN=${BIN}
-    -DEXAMPLES_BIN=${EXAMPLES_BIN} -DlenToSkip=${leader} -Dorate=${orate}
-    -Dirate=${irate} -Dlen=${len} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmp-test.cmake)
+  # Use the built executables, including the active configuration and suffix.
+  # Keep the directory arguments for older copies of cmp-test.cmake.
+  add_test (NAME ${name} COMMAND "${CMAKE_COMMAND}"
+    "-DEX_3=$<TARGET_FILE:3-options-input-fn>" "-DBIN_CMP=$<TARGET_FILE:vector-cmp>"
+    "-DEXAMPLES_BIN=${EXAMPLES_BIN}" "-DBIN=${BIN}"
+    -Dbits=${bits} -DlenToSkip=${leader} -Dorate=${orate}
+    -Dirate=${irate} -Dlen=${len} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmp-test.cmake")
   add_vector (${irate})
   add_vector (${orate})
 endmacro ()
