@@ -158,6 +158,30 @@ if (SOXR_PROCESSOR MATCHES "^(arm|aarch64)" AND CMAKE_SYSTEM_NAME STREQUAL "Linu
     }" HAVE_GETAUXVAL)
 endif ()
 
+# Keep the normal engines and FFT backends at their original target ISA.
+# Only the separate polyphase translation unit may execute SVE instructions.
+if (SOXR_ARM64 AND HAVE_GETAUXVAL AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+    AND (WITH_CR32S OR WITH_CR64S))
+  option (WITH_SVE "Enable runtime selection of 256-bit SVE polyphase FIR" ON)
+  if (WITH_SVE)
+    set (SVE_C_FLAGS "-march=armv8-a+sve -msve-vector-bits=scalable")
+    set (SAVED_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+    set (CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} ${SVE_C_FLAGS}")
+    check_c_source_compiles ("
+      #include <sys/auxv.h>
+      #include <asm/hwcap.h>
+      #include <arm_sve.h>
+      int main(void) {
+        svbool_t pg = svptrue_pat_b32(SV_VL4);
+        svfloat32_t v = svdup_f32(1);
+        return !(getauxval(AT_HWCAP) & HWCAP_SVE) || svcntb() != 32 ||
+            svaddv_f32(pg, svmla_f32_m(pg, v, v, v)) == 0;
+      }" HAVE_ARM64_SVE)
+    set (CMAKE_REQUIRED_FLAGS "${SAVED_REQUIRED_FLAGS}")
+    set (SOXR_ARM_SVE ${HAVE_ARM64_SVE})
+  endif ()
+endif ()
+
 if (WITH_AVFFT OR (SOXR_PROCESSOR MATCHES "^arm" AND NOT SOXR_ARM64
     AND NOT HAVE_GETAUXVAL AND SIMD32_FOUND AND WITH_CR32))
   find_package (LibAVUtil)

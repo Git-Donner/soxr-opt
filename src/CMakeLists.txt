@@ -72,6 +72,11 @@ if (WITH_CR64S)
   endforeach ()
 endif ()
 
+if (SOXR_ARM_SVE)
+  list (APPEND SOURCES arm-sve.c)
+  set_source_files_properties (arm-sve.c PROPERTIES COMPILE_FLAGS "${SVE_C_FLAGS}")
+endif ()
+
 
 
 # Libsoxr:

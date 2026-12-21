@@ -40,8 +40,16 @@ SIMD_INLINE(void) vStorSum(float * a, v4_t b) {
 #define vZero()      vdupq_n_f32(0)
 #define vMul(a,b)    vmulq_f32(a,b)
 #define vAdd(a,b)    vaddq_f32(a,b)
+#if defined SOXR_NEON_POLY
+typedef float32x4_t arm_vec_t;
+#define ARM_LANES    4
+#define vMac(a,b,c)  vfmaq_f32(c,a,b)
+#define vLds(a)      vdupq_n_f32(a)
+#define vSum(a)      vaddvq_f32(a)
+#else
 #define vMac(a,b,c)  vmlaq_f32(c,a,b)
 #define vLds(a)      vld1q_dup_f32(&(a))
+#endif
 #define vLd(a)       vld1q_f32(a)
 #define vLdu(a)      vld1q_f32(a)
 

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "filter.h"
+#include "soxr-arm.h"
 
 #if defined SOXR_LIB
   #include "internal.h"
@@ -16,6 +17,11 @@
 #endif
 
 #include "cr.h"
+
+#if SOXR_ARM_SVE
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 
 #define num_coefs4 ((core_flags&CORE_SIMD_POLY)? ((num_coefs+3)&~3) : num_coefs)
 
@@ -229,6 +235,18 @@ static void dft_stage_init(
     rdft_delete_setup(coef_setup);
     f->num_taps = num_taps;
     f->dft_length = dft_length;
+#if SOXR_ARM64
+    if (core_flags & CORE_SIMD_DFT) {
+      if (core_flags & CORE_DBL) {
+        lsx_debug("AArch64 FFT: PFFFT NEON (FP64)");
+      }
+#if WITH_PFFFT && !AVCODEC_FOUND
+      else {
+        lsx_debug("AArch64 FFT: PFFFT NEON (FP32)");
+      }
+#endif
+    }
+#endif
     lsx_debug("fir_len=%i dft_length=%i Fp=%g Fs=%g Fn=%g att=%g %i/%i",
         num_taps, dft_length, Fp, Fs, Fn, att, L, M);
   }
@@ -443,6 +461,27 @@ STATIC char const * _soxr_init(
     }
     multiplier = 1;
     s->fn = f1->fn;
+#if SOXR_ARM_SVE
+    /* Keep the NEON entry point for workers with a different vector length. */
+    if ((core_flags & CORE_SIMD_POLY) && (getauxval(AT_HWCAP) & HWCAP_SVE)) {
+      char const * e = getenv("SOXR_USE_SVE");
+      stage_fn_t sve = !e || atoi(e)?
+          _soxr_sve_poly((core_flags & CORE_DBL) != 0, order) : NULL;
+      if (sve) {
+        s->neon_fn = s->fn;
+        s->fn = sve;
+      }
+    }
+#endif
+#if SOXR_ARM64
+    if (core_flags & CORE_SIMD_POLY) {
+#if SOXR_ARM_SVE
+      lsx_debug("AArch64 polyphase: %s", s->neon_fn? "SVE256" : "NEON");
+#else
+      lsx_debug("AArch64 polyphase: NEON");
+#endif
+    }
+#endif
     s->pre_post = num_coefs4 - 1;
     s->preload = ((num_coefs - 1) >> 1) + (num_coefs4 - num_coefs);
     s->n = num_coefs4;
@@ -450,6 +489,11 @@ STATIC char const * _soxr_init(
     s->L = arbL;
     s->use_hi_prec_clock =
       mode>1 && (q_spec->flags & SOXR_HI_PREC_CLOCK) && !rational;
+#if SOXR_ARM64 && WITH_FLOAT_STD_PREC_CLOCK && !WITH_HI_PREC_CLOCK
+    /* The compiled FIR reads a floating step even if the caller asked for
+     * a high-precision clock that was excluded from this build. */
+    s->use_hi_prec_clock = false;
+#endif
 #if WITH_FLOAT_STD_PREC_CLOCK
     if (order && !s->use_hi_prec_clock) {
       s->at.flt = at;

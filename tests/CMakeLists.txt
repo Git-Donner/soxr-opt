@@ -60,3 +60,9 @@ if (NOT CMAKE_CROSSCOMPILING)
 endif ()
 
 add_test (1-delay-clear ${BIN}1-delay-clear)
+
+if (SOXR_ARM64 AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+    WITH_CR32 AND WITH_CR32S AND WITH_CR64 AND WITH_CR64S)
+  add_executable (arm-polyphase arm/polyphase.c)
+  add_test (NAME arm-polyphase COMMAND arm-polyphase)
+endif ()

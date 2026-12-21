@@ -30,6 +30,9 @@
     #endif
   #endif
 
+  #if SOXR_ARM64 && (CORE_TYPE & CORE_SIMD_POLY)
+    #define SOXR_NEON_POLY
+  #endif
   #if CORE_TYPE & (CORE_SIMD_POLY|CORE_SIMD_HALF|CORE_SIMD_DFT)
     #if CORE_TYPE & CORE_DBL
       #include "util64s.h"
@@ -164,6 +167,10 @@ static half_fir_info_t const half_firs[] = {
 #endif
 
 #define SIMD_NEON ((CORE_TYPE & CORE_SIMD_POLY) && DEFINED_ARM)
+
+#if defined SOXR_NEON_POLY
+  #include "arm-fir.h"
+#endif
 
 
 

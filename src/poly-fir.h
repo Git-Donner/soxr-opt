@@ -8,7 +8,11 @@
   #error COEF_INTERP
 #endif
 
-#if SIMD_AVX || SIMD_SSE || SIMD_NEON
+#if defined ARM_DOT
+  #define N (FIR_LENGTH>>2)
+  #define FILTER(n) output[i] = vSum(arm_fir(in, \
+      (COEFS) + (COEF_INTERP+1)*4*(n)*phase, (n), x, COEF_INTERP))
+#elif SIMD_AVX || SIMD_SSE || SIMD_NEON
   #define N (FIR_LENGTH>>2)
 
   #if COEF_INTERP == 1
@@ -27,8 +31,6 @@
   #define BEGINNING v4_t X = vLds(x), sum = vZero(); \
       v4_t const * const __restrict coefs = (v4_t *)COEFS
   #define END vStorSum(output+i, sum)
-  #define cc(n) case n: core(n); break
-  #define CORE(n) switch (n) {cc(2); cc(3); cc(4); cc(5); cc(6); default: core(n);}
 #else
   #define N FIR_LENGTH
 
@@ -47,7 +49,17 @@
 
   #define BEGINNING sample_t sum = 0
   #define END output[i] = sum
+#endif
+
+#if defined ARM_DOT || SIMD_AVX || SIMD_SSE || SIMD_NEON
+  #define cc(n) case n: core(n); break
+  #define CORE(n) switch (n) {cc(2); cc(3); cc(4); cc(5); cc(6); default: core(n);}
+#else
   #define CORE(n) core(n)
+#endif
+
+#if !defined ARM_DOT
+  #define FILTER(n) int j = 0; BEGINNING; CONVOLVE(n); END
 #endif
 
 
@@ -59,8 +71,7 @@
     float_step_t frac = at - (int)at; \
     int phase = (int)(frac * (1 << PHASE_BITS)); \
     sample_t x = (sample_t)(frac * (1 << PHASE_BITS) - phase); \
-    int j = 0; \
-    BEGINNING; CONVOLVE(n); END; \
+    FILTER(n); \
   } \
   fifo_read(&p->fifo, (int)at, NULL); \
   p->at.flt = at - (int)at; } /* Could round to 1 in some cirmcumstances. */
@@ -77,8 +88,7 @@
     int phase = (int)(frac >> (32 - PHASE_BITS)); /* High-order bits */ \
     /* Low-order bits, scaled to [0,1): */ \
     sample_t x = (sample_t)((frac << PHASE_BITS) * (1 / MULT32)); \
-    int j = 0; \
-    BEGINNING; CONVOLVE(n); END; \
+    FILTER(n); \
   } \
   fifo_read(&p->fifo, at.integer, NULL); \
   p->at.whole = at.fraction; \
@@ -94,8 +104,7 @@
     int phase = (int)(frac >> (32 - PHASE_BITS)); /* high-order bits */ \
     /* Low-order bits, scaled to [0,1): */ \
     sample_t x = (sample_t)((frac << PHASE_BITS) * (1 / MULT32)); \
-    int j = 0; \
-    BEGINNING; CONVOLVE(n); END; \
+    FILTER(n); \
   } \
   fifo_read(&p->fifo, at.parts.ms, NULL); \
   p->at.whole = at.parts.ls; }
@@ -104,6 +113,8 @@
 
 #if WITH_FLOAT_STD_PREC_CLOCK
   #define SPCORE floatPrecCore
+#elif defined ARM_DOT
+  #define SPCORE(n) i = arm_interp_block(p, input, COEFS, output, num_in, n, COEF_INTERP)
 #else
   #define SPCORE stdPrecCore
 #endif
@@ -123,7 +134,14 @@ static void FUNCTION(stage_t * p, fifo_t * output_fifo)
   sample_t const * input = stage_read_p(p);
   int num_in = min(stage_occupancy(p), p->input_size);
   int i, max_num_out = 1 + (int)(num_in * p->out_in_ratio);
-  sample_t * const __restrict output = fifo_reserve(output_fifo, max_num_out);
+  sample_t * __restrict output;
+#if defined SOXR_SVE_KERNEL
+  if (svcntb() != 32) {
+    p->neon_fn(p, output_fifo);
+    return;
+  }
+#endif
+  output = fifo_reserve(output_fifo, max_num_out);
 
   CORE(N);
   assert(max_num_out - i >= 0);
@@ -132,6 +150,7 @@ static void FUNCTION(stage_t * p, fifo_t * output_fifo)
 
 
 
+#undef FILTER
 #undef _
 #undef a
 #undef b

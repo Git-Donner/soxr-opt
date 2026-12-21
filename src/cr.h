@@ -95,6 +95,9 @@ typedef struct stage {
   /* Common to all stage types: */
   core_flags_t   core_flags;
   stage_fn_t fn;
+#if SOXR_ARM_SVE
+  stage_fn_t neon_fn; /* Fallback if a worker has a different SVE length. */
+#endif
   fifo_t     fifo;
   int        pre;       /* Number of past samples to store */
   int        pre_post;  /* pre + number of future samples to store */
@@ -155,6 +158,10 @@ struct rate {
 #if defined SOXR_LIB
 
 #include "soxr.h"
+
+#if SOXR_ARM_SVE
+stage_fn_t _soxr_sve_poly(bool is_double, int order);
+#endif
 
 char const * _soxr_init(
   rate_t * const p,                /* Per audio channel.                            */
