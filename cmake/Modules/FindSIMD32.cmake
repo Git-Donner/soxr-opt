@@ -9,16 +9,24 @@
 
 if (DEFINED SIMD32_C_FLAGS)
   set (TRIAL_C_FLAGS)
-elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
-  set (TRIAL_C_FLAGS
-    # Gcc
-    "-mfpu=neon-vfpv4 -mcpu=cortex-a7"
-    "-mfpu=neon       -mfloat-abi=hard"
-    "-mfpu=neon       -mfloat-abi=softfp"
-    "-mfpu=neon       -mfloat-abi=soft"
-  )
+elseif (SOXR_ARM64 OR SOXR_PROCESSOR MATCHES "^arm")
+  if (SOXR_ARM64)
+    # Use the target's default flags. -mfpu and -mfloat-abi are ARM32 only.
+    set (TRIAL_C_FLAGS " ")
+  else ()
+    set (TRIAL_C_FLAGS
+      "-mfpu=neon-vfpv4 -mcpu=cortex-a7"
+      "-mfpu=neon       -mfloat-abi=hard"
+      "-mfpu=neon       -mfloat-abi=softfp"
+      "-mfpu=neon       -mfloat-abi=soft"
+    )
+  endif ()
   set (TEST_C_SOURCE "
+    #if defined(_MSC_VER) && defined(_M_ARM64) && !defined(__clang__)
+    #include <arm64_neon.h>
+    #else
     #include <arm_neon.h>
+    #endif
     int main(int c, char * * v) {
       float32x4_t a = vdupq_n_f32((float)c), b = vdupq_n_f32((float)!!v);
       return !vgetq_lane_u32(vceqq_f32(a,b),0);

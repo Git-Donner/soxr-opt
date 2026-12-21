@@ -9,9 +9,24 @@
 #include "soxr.h"
 #include "data-io.h"
 #include "internal.h"
+#include "soxr-arm.h"
 
 #if AVUTIL_FOUND
   #include <libavutil/cpu.h>
+#endif
+
+#if HAVE_GETAUXVAL
+  #include <sys/auxv.h>
+  #include <asm/hwcap.h>
+#endif
+
+#if SOXR_ARM64
+  #if HAVE_GETAUXVAL
+    #define cpu_has_neon() ((getauxval(AT_HWCAP) & HWCAP_ASIMD) != 0)
+  #else
+    /* The AArch64 target passed the NEON compile checks. */
+    #define cpu_has_neon() true
+  #endif
 #endif
 
 
@@ -252,6 +267,10 @@ soxr_io_spec_t soxr_io_spec(
     unsigned eax_, ebx_, ecx_, edx_;
     CPUID(1, eax_, ebx_, ecx_, edx_);
     return (edx_ & (SSE|SSE2)) != 0;
+  #elif SOXR_ARM64
+    return cpu_has_neon();
+  #elif defined __arm__ && HAVE_GETAUXVAL
+    return (getauxval(AT_HWCAP) & HWCAP_NEON) != 0;
   #elif defined AV_CPU_FLAG_NEON
     return !!(av_get_cpu_flags() & AV_CPU_FLAG_NEON);
   #else
@@ -271,7 +290,7 @@ soxr_io_spec_t soxr_io_spec(
 
 
 
-#if WITH_CR64S && WITH_CR64
+#if WITH_CR64S && WITH_CR64 && !SOXR_ARM64
   #if defined __GNUC__
     #define XGETBV(type, eax_, edx_) \
       __asm__ __volatile__ ( \
@@ -308,7 +327,12 @@ soxr_io_spec_t soxr_io_spec(
     }
     return false;
   }
+#endif
 
+#if WITH_CR64S && WITH_CR64
+  #if SOXR_ARM64
+    #define cpu_has_simd64() cpu_has_neon()
+  #endif
   static bool should_use_simd64(void)
   {
     char const * e;

@@ -4,6 +4,8 @@
 #if !defined soxr_dev32s_included
 #define soxr_dev32s_included
 
+#include "soxr-arm.h"
+
 #if defined __GNUC__
   #define SIMD_INLINE(T) static __inline T __attribute__((always_inline))
   #define vAlign __attribute__((aligned (16)))
@@ -31,9 +33,9 @@ SIMD_INLINE(void) vStorSum(float * a, v4_t b) {
   v4_t t = vAdd(_mm_movehl_ps(b, b), b);
   _mm_store_ss(a, vAdd(t, _mm_shuffle_ps(t,t,1)));}
 
-#elif defined __arm__
+#elif defined __arm__ || SOXR_ARM64
 
-#include <arm_neon.h>
+#include SOXR_NEON_HEADER
 
 #define vZero()      vdupq_n_f32(0)
 #define vMul(a,b)    vmulq_f32(a,b)

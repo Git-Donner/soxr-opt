@@ -93,6 +93,16 @@ include (SetSystemProcessor)
 include (TestBigEndian)
 
 set_system_processor ()
+string (TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" SOXR_PROCESSOR)
+if (SOXR_PROCESSOR MATCHES "^(aarch64|arm64)")
+  set (SOXR_ARM64 TRUE)
+  # Older builds cached empty results after probing SSE/AVX on AArch64.
+  foreach (flags SIMD32_C_FLAGS SIMD64_C_FLAGS)
+    if (DEFINED ${flags} AND "${${flags}}" STREQUAL "")
+      unset (${flags} CACHE)
+    endif ()
+  endforeach ()
+endif ()
 
 check_library_exists (m pow "" NEED_LIBM)
 if (NEED_LIBM)
@@ -134,7 +144,22 @@ if (WITH_AVFFT)
   endif ()
 endif ()
 
-if (WITH_AVFFT OR (CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND SIMD32_FOUND AND WITH_CR32))
+if (SOXR_PROCESSOR MATCHES "^(arm|aarch64)" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include (CheckCSourceCompiles)
+  check_c_source_compiles ("
+    #include <sys/auxv.h>
+    #include <asm/hwcap.h>
+    int main(void) {
+    #if defined(__aarch64__) || defined(__arm64__)
+      return !(getauxval(AT_HWCAP) & HWCAP_ASIMD);
+    #else
+      return !(getauxval(AT_HWCAP) & HWCAP_NEON);
+    #endif
+    }" HAVE_GETAUXVAL)
+endif ()
+
+if (WITH_AVFFT OR (SOXR_PROCESSOR MATCHES "^arm" AND NOT SOXR_ARM64
+    AND NOT HAVE_GETAUXVAL AND SIMD32_FOUND AND WITH_CR32))
   find_package (LibAVUtil)
   if (AVUTIL_FOUND)
     include_directories (${AVUTIL_INCLUDE_DIRS})

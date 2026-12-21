@@ -61,6 +61,7 @@
 */
 
 #include "pffft.h"
+#include "soxr-arm.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
@@ -157,8 +158,10 @@ typedef __m128 v4sf;
 /*
   ARM NEON support macros
 */
-#elif !defined(PFFFT_SIMD_DISABLE) && defined(__arm__)
-#  include <arm_neon.h>
+#elif !defined(PFFFT_SIMD_DISABLE) && SOXR_ARM64 && PFFFT_DOUBLE
+#  include "pffft-neon64.h"
+#elif !defined(PFFFT_SIMD_DISABLE) && (defined(__arm__) || SOXR_ARM64)
+#  include SOXR_NEON_HEADER
 typedef float32x4_t v4sf;
 #  define SIMD_SZ 4
 #  define VZERO() vdupq_n_f32(0)

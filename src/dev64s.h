@@ -4,6 +4,8 @@
 #if !defined soxr_dev64s_included
 #define soxr_dev64s_included
 
+#include "soxr-arm.h"
+
 #if defined __GNUC__
   #define SIMD_INLINE(T) static __inline T __attribute__((always_inline))
   #define vAlign __attribute__((aligned (32)))
@@ -36,6 +38,49 @@ SIMD_INLINE(void) vStorSum(double * a, v4_t b) {
   _mm_store_sd(a, _mm256_castpd256_pd128(_mm256_hadd_pd(b,b)));}
 
 #endif
+
+#elif SOXR_ARM64
+
+#include SOXR_NEON_HEADER
+
+/* The existing FIR and PFFFT layouts both store groups of four doubles.
+ * A pair of NEON registers represents one such group, in memory order. */
+typedef struct
+#if defined __GNUC__
+  __attribute__((__may_alias__))
+#endif
+  {float64x2_t lo, hi;} v4_t;
+
+SIMD_INLINE(v4_t) vPair(float64x2_t lo, float64x2_t hi) {
+  v4_t v;
+  v.lo = lo;
+  v.hi = hi;
+  return v;
+}
+
+SIMD_INLINE(v4_t) vLds(double x) {
+  return vPair(vdupq_n_f64(x), vdupq_n_f64(x));
+}
+
+SIMD_INLINE(v4_t) vLd(double const * p) {
+  return vPair(vld1q_f64(p), vld1q_f64(p + 2));
+}
+
+SIMD_INLINE(v4_t) vAdd(v4_t a, v4_t b) {
+  return vPair(vaddq_f64(a.lo, b.lo), vaddq_f64(a.hi, b.hi));
+}
+
+SIMD_INLINE(v4_t) vMul(v4_t a, v4_t b) {
+  return vPair(vmulq_f64(a.lo, b.lo), vmulq_f64(a.hi, b.hi));
+}
+
+#define vZero()      vLds(0.)
+#define vLdu(a)      vLd(a)
+#define vMac(a,b,c)  vAdd(vMul(a,b),c)
+
+SIMD_INLINE(void) vStorSum(double * a, v4_t b) {
+  *a = vaddvq_f64(b.lo) + vaddvq_f64(b.hi);
+}
 
 #endif
 

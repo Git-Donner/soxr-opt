@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "filter.h"
+#include "soxr-arm.h"
 
 #if defined SOXR_LIB
   #include "internal.h"
@@ -80,7 +81,7 @@ static void cubic_stage_fn(stage_t * p, fifo_t * output_fifo)
   #define DEFINED_X86 0
 #endif
 
-#if defined __arm__
+#if defined __arm__ || SOXR_ARM64
   #define DEFINED_ARM 1
 #else
   #define DEFINED_ARM 0
