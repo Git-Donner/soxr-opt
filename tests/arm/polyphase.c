@@ -20,11 +20,15 @@ typedef struct {
 } test_t;
 
 static test_t const cases[] = {
-  /* Ratios with no polyphase stage exercise the cr32s FFT dispatch alone. */
+  /* Exercise both L/3 stages and the ordinary FFT path in each precision. */
   {48000, 16000, SOXR_HQ, 0, 0},
   {24000, 16000, SOXR_HQ, 0, 0},
   {8000, 16000, SOXR_HQ, 0, 0},
   {32000, 16000, SOXR_HQ, 0, 0},
+  {48000, 16000, SOXR_VHQ, 0, 0},
+  {24000, 16000, SOXR_VHQ, 0, 0},
+  {8000, 16000, SOXR_VHQ, 0, 0},
+  {32000, 16000, SOXR_VHQ, 0, 0},
   /* Short rational filters with a carry on one or both phase steps. */
   {44100, 16000, SOXR_HQ, 0, 0},
   {44100, 16000, SOXR_VHQ, 0, 0},
@@ -107,8 +111,13 @@ int main(void)
     int dbl = t->recipe == SOXR_VHQ || (t->flags & SOXR_DOUBLE_PRECISION);
     double limit = dbl? 1e-12 : 1e-6;
     size_t n = (size_t)((double)FRAMES * t->out_rate / t->in_rate + .5);
-    for (mode = 0; mode <= 3; ++mode) {
+    int dft3 = t->out_rate == 16000 &&
+        (t->in_rate == 48000 || t->in_rate == 24000);
+    if (unsetenv("SOXR_DFT3_SIZE")) return 1;
+    for (mode = 0; mode <= (dft3? 4 : 3); ++mode) {
       double peak = 0;
+      /* Run the same L/3 inputs through the full-length FFT as well. */
+      if (mode == 4 && setenv("SOXR_DFT3_SIZE", "0", 1)) return 1;
       if (convert(t, mode, dbl, mode? result : reference)) {
         fprintf(stderr, "Conversion failed for case %u mode %d\n", (unsigned)i, mode);
         return 1;

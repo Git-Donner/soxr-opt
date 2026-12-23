@@ -187,6 +187,139 @@ static int set_dft_length(int num_taps, int min, int large)
   return 1 << range_limit((int)(d + 2.77), min, max((int)(d + 1.77), large));
 }
 
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+/* The normal and L/3 stages use the same PFFFT forward and inverse kernels.
+ * Report the backend once when creating the shared transform plans. */
+static void trace_fft_backend(core_flags_t flags)
+{
+  if (!(flags & CORE_SIMD_DFT)) return;
+  if (flags & CORE_DBL) {
+    lsx_debug("AArch64 FFT: PFFFT NEON (FP64, radf4=NEON-E, radb4=NEON-C)");
+  }
+#if WITH_PFFFT && !AVCODEC_FOUND
+  else {
+    lsx_debug("AArch64 FFT: PFFFT NEON (FP32, radf4=NEON-E)");
+  }
+#endif
+}
+#endif
+
+#ifdef SOXR_ARM_DFT3
+#include SOXR_NEON_HEADER
+#if WITH_CR32S && WITH_PFFFT && !AVCODEC_FOUND
+#define D3_STAGE dft3_neon32
+#include "arm-dft3.h"
+#endif
+#if WITH_CR64S
+#define D3_DOUBLE
+#define D3_STAGE dft3_neon64
+#include "arm-dft3.h"
+#undef D3_DOUBLE
+#endif
+
+/* Select only the matching SIMD PFFFT backend. Leave custom DFT limits,
+ * non-linear phase filters and non-integral initial positions untouched. */
+static int dft3_length(int L, int M, int taps, int normal, core_flags_t flags)
+{
+  char const * size;
+  int n, overlap;
+  if (M != 3 || (L != 1 && L != 2) || !(flags & CORE_SIMD_DFT) ||
+      (taps-1) % (2*L) != 0) return 0;
+#if !(WITH_CR32S && WITH_PFFFT && !AVCODEC_FOUND)
+  if (!(flags & CORE_DBL)) return 0;
+#endif
+  overlap = (taps - 1 + 3*(L-1)) / (3*L);
+  n = normal / (4*L);
+  if (n < 2*overlap) n *= 2;
+  /* One setting for reproducible comparisons. 0 restores the old path. */
+  size = getenv("SOXR_DFT3_SIZE");
+  if (size) {
+    if (!strcmp(size, "0")) return 0;
+    if (!strcmp(size, "256")) n = 256;
+    else if (!strcmp(size, "512")) n = 512;
+    else if (!strcmp(size, "1024")) n = 1024;
+    else if (!strcmp(size, "2048")) n = 2048;
+  }
+  return n >= 128 && n > overlap? n : 0;
+}
+
+/* The input FIFO includes the original linear-phase preload. For output
+ * L*m+s, split its input indices into 3*(m+k)+r. The corresponding tap is
+ * taps-1 + 3*s - L*r - 3*L*k. Store it at -k mod n so that the valid
+ * overlap-save region begins at index zero for every output phase. */
+static void dft3_init(stage_t * p, unsigned instance, int L, int n, int taps,
+    double const * h, double * multiplier, core_flags_t flags, fn_t const * RDFT_CB)
+{
+  dft_filter_t * f = &p->shared->dft_filter[instance];
+  size_t const bytes = (size_t)n << LOG2_SIZEOF_REAL(flags);
+  char const * kernel = "NEON";
+  int s, r, k;
+  p->dft_out = rdft_malloc(3 * bytes);
+  p->dft_scratch = rdft_malloc(bytes);
+  if (!p->dft_out || !p->dft_scratch) return;
+
+  /* Setups and filter spectra are read-only and shared across channels. */
+  if (!f->dft_length) {
+    double const gain = (double)L * *multiplier / n;
+    int const overlap = (taps - 1 + 3*(L-1)) / (3*L);
+    f->coefs = rdft_calloc((size_t)(3*L), bytes);
+    f->dft_forward_setup = rdft_forward_setup(n);
+    f->dft_backward_setup = rdft_backward_setup(n);
+    if (!f->coefs || !f->dft_forward_setup || !f->dft_backward_setup)
+      return;
+    for (s = 0; s < L; ++s) {
+      for (r = 0; r < 3; ++r) {
+        void * b = (char *)f->coefs + (size_t)(3*s+r)*bytes;
+        for (k = 0; k <= overlap; ++k) {
+          int t = taps - 1 + 3*s - L*r - 3*L*k;
+          int j = k? n-k : 0;
+          if (t < 0 || t >= taps) continue;
+          if (flags & CORE_DBL) ((double *)b)[j] = h[t]*gain;
+          else ((float *)b)[j] = (float)(h[t]*gain);
+        }
+        rdft_forward(n, f->dft_forward_setup, b, p->dft_scratch);
+      }
+    }
+    f->dft_length = n;
+    f->dft3_block = n - overlap;
+    f->num_taps = taps;
+    trace_fft_backend(flags);
+  }
+
+#if WITH_CR32S && WITH_PFFFT && !AVCODEC_FOUND
+  if (!(flags & CORE_DBL)) p->fn = dft3_neon32;
+#endif
+#if WITH_CR64S
+  if (flags & CORE_DBL) {
+    p->fn = dft3_neon64;
+#if SOXR_ARM_SVE
+    if (getauxval(AT_HWCAP) & HWCAP_SVE) {
+      char const * e = getenv("SOXR_USE_SVE");
+      stage_fn_t sve = !e || atoi(e)? _soxr_sve_dft3() : NULL;
+      if (sve) {
+        p->neon_fn = p->fn;
+        p->fn = sve;
+        kernel = "SVE256";
+      }
+    }
+#endif
+  }
+#endif
+  *multiplier = 1;
+  p->out_in_ratio = (double)L / 3;
+  p->core_flags = flags;
+  p->rdft_cb = RDFT_CB;
+  p->preload = f->post_peak / L;
+  p->L = L;
+  p->step.integer = 3;
+  p->dft_filter_num = instance;
+  p->block_len = L * f->dft3_block;
+  p->input_size = 3*n;
+  lsx_debug("AArch64 DFT3: %s FP%d %d/3 fir_len=%d dft_length=%d block=%d",
+      kernel, (flags & CORE_DBL)? 64 : 32, L, f->num_taps, n, p->block_len);
+}
+#endif
+
 static void dft_stage_init(
     unsigned instance, double Fp, double Fs, double Fn, double att,
     double phase_response, stage_t * p, int L, int M, double * multiplier,
@@ -198,6 +331,13 @@ static void dft_stage_init(
   bool f_domain_m = abs(3-M) == 1 && Fs <= 1;
   size_t const sizeof_real = sizeof(char) << LOG2_SIZEOF_REAL(core_flags);
 
+#ifdef SOXR_ARM_DFT3
+  if (f->dft3_block) {
+    dft3_init(p, instance, L, dft_length, f->num_taps, NULL, multiplier,
+        core_flags, RDFT_CB);
+    return;
+  }
+#endif
   if (!dft_length) {
     int k = phase_response == 50 && lsx_is_power_of_2(L) && Fn == L? L << 1 : 4;
     double m, * h = lsx_design_lpf(Fp, Fs, Fn, att, &num_taps, -k, -1.);
@@ -207,6 +347,17 @@ static void dft_stage_init(
     else f->post_peak = num_taps / 2;
 
     dft_length = set_dft_length(num_taps, (int)min_dft_size, (int)large_dft_size);
+#ifdef SOXR_ARM_DFT3
+    if (phase_response == 50 && min_dft_size == 10 && large_dft_size == 17) {
+      int n = dft3_length(L, M, num_taps, dft_length, core_flags);
+      if (n) {
+        dft3_init(p, instance, L, n, num_taps, h, multiplier,
+            core_flags, RDFT_CB);
+        free(h);
+        return;
+      }
+    }
+#endif
     f->coefs = rdft_calloc((size_t)dft_length, sizeof_real);
     offset = dft_length - num_taps + 1;
     m = (1. / dft_length) * rdft_multiplier() * L * *multiplier;
@@ -235,17 +386,8 @@ static void dft_stage_init(
     rdft_delete_setup(coef_setup);
     f->num_taps = num_taps;
     f->dft_length = dft_length;
-#if SOXR_ARM64
-    if (core_flags & CORE_SIMD_DFT) {
-      if (core_flags & CORE_DBL) {
-        lsx_debug("AArch64 FFT: PFFFT NEON (FP64)");
-      }
-#if WITH_PFFFT && !AVCODEC_FOUND
-      else {
-        lsx_debug("AArch64 FFT: PFFFT NEON (FP32)");
-      }
-#endif
-    }
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+    trace_fft_backend(core_flags);
 #endif
     lsx_debug("fir_len=%i dft_length=%i Fp=%g Fs=%g Fn=%g att=%g %i/%i",
         num_taps, dft_length, Fp, Fs, Fn, att, L, M);
@@ -529,6 +671,10 @@ STATIC char const * _soxr_init(
       shr, preL, preM, arbL, arbM, postL, postM, core_flags);
 
   for (i = 0, s = p->stages; i < p->num_stages; ++i, ++s) {
+#ifdef SOXR_ARM_DFT3
+    /* DFT3 only installs the stage function after all allocations succeed. */
+    if (!s->fn) return "out of memory";
+#endif
     fifo_create(&s->fifo, (int)sizeof_real);
     memset(fifo_reserve(&s->fifo, s->preload), 0,
         sizeof_real * (size_t)s->preload);

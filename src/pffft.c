@@ -160,6 +160,7 @@ typedef __m128 v4sf;
 */
 #elif !defined(PFFFT_SIMD_DISABLE) && SOXR_ARM64 && PFFFT_DOUBLE
 #  include "pffft-neon64.h"
+#  define PFFFT_RADB4_NEON
 #elif !defined(PFFFT_SIMD_DISABLE) && (defined(__arm__) || SOXR_ARM64)
 #  include SOXR_NEON_HEADER
 typedef float32x4_t v4sf;
@@ -647,11 +648,29 @@ static void radb3_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch
 } /* radb3 */
 #endif
 
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+#include "pffft-radf4-neon.h"
+#endif
+
 static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                    const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3)
 {
   static const float minus_hsqt2 = (float)-0.7071067811865475;
-  int i, k, l1ido = l1*ido;
+  int k, l1ido = l1*ido;
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+  if (ido == 1) {
+    for (k = 0; k < l1; ++k)
+      radf4_first(cc + k, ch + 4*k, l1, 1);
+    return;
+  }
+  if (ido == 4) {
+    radf4_four(cc, ch, l1, wa1, wa2, wa3, minus_hsqt2);
+    return;
+  }
+  for (k = 0; k < l1ido; k += ido)
+    radf4_first(cc + k, ch + 4*k, l1ido, ido);
+#else
+  int i;
   {
     const v4sf *RESTRICT cc_ = cc, * RESTRICT cc_end = cc + l1ido;
     v4sf * RESTRICT ch_ = ch;
@@ -670,7 +689,11 @@ static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4s
     cc = cc_; ch = ch_;
   }
   if (ido < 2) return;
+#endif
   if (ido != 2) {
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+    radf4_middle(cc, ch, l1ido, ido, wa1, wa2, wa3);
+#else
     for (k = 0; k < l1ido; k += ido) {
       const v4sf * RESTRICT pc = (v4sf*)(cc + 1 + k);
       for (i=2; i<ido; i += 2, pc += 2) {
@@ -716,6 +739,7 @@ static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4s
         ch[ic + 4*k + 1*ido] = VSUB(tr4, ti3);
       }
     }
+#endif
     if (ido % 2 == 1) return;
   }
   for (k=0; k<l1ido; k += ido) {
@@ -731,13 +755,78 @@ static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4s
 } /* radf4 */
 
 
+#ifdef PFFFT_RADB4_NEON
+/* Each pair of twiddle coefficients is stored as [cos, sin]. Use the
+ * same two lanes for both halves of the four independent FP64 values. */
+static ALWAYS_INLINE(void) radb4_rotate_neon(v4sf *out, v4sf r, v4sf i, float64x2_t w)
+{
+  out[0] = vPair(vfmsq_laneq_f64(vmulq_laneq_f64(r.lo, w, 0), i.lo, w, 1),
+                 vfmsq_laneq_f64(vmulq_laneq_f64(r.hi, w, 0), i.hi, w, 1));
+  out[1] = vPair(vfmaq_laneq_f64(vmulq_laneq_f64(i.lo, w, 0), r.lo, w, 1),
+                 vfmaq_laneq_f64(vmulq_laneq_f64(i.hi, w, 0), r.hi, w, 1));
+}
+
+/* One interior butterfly. The two reflected streams run backwards in
+ * real/imaginary pairs. Index from the start of the current input row. */
+static ALWAYS_INLINE(void) radb4_pair_neon(const v4sf *x, v4sf *y, int ido,
+    int stride, int i, float64x2_t w1, float64x2_t w2, float64x2_t w3)
+{
+  int a = i - 1, b = 4*ido - i - 1;
+  int c = 2*ido + i - 1, d = 2*ido - i - 1;
+  v4sf tr1 = VSUB(x[a], x[b]), tr2 = VADD(x[a], x[b]);
+  v4sf ti4 = VSUB(x[c], x[d]), tr3 = VADD(x[c], x[d]);
+  v4sf ti3 = VSUB(x[c+1], x[d+1]), tr4 = VADD(x[c+1], x[d+1]);
+  v4sf ti1 = VADD(x[a+1], x[b+1]), ti2 = VSUB(x[a+1], x[b+1]);
+
+  y += a;
+  y[0] = VADD(tr2, tr3);
+  y[1] = VADD(ti2, ti3);
+  radb4_rotate_neon(y +   stride, VSUB(tr1, tr4), VADD(ti1, ti4), w1);
+  radb4_rotate_neon(y + 2*stride, VSUB(tr2, tr3), VSUB(ti2, ti3), w2);
+  radb4_rotate_neon(y + 3*stride, VADD(tr1, tr4), VSUB(ti1, ti4), w3);
+}
+#endif
+
 static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                    const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3)
 {
   static const float minus_sqrt2 = (float)-1.414213562373095;
   static const float two = 2.f;
   int i, k, l1ido = l1*ido;
-  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  v4sf ti1, ti2, tr1, tr2, tr3, tr4;
+#ifdef PFFFT_RADB4_NEON
+  /* With ido=4 there is only one interior pair (i=2). Reuse its three
+   * rotations across rows and handle both boundaries in the same pass. */
+  if (ido == 4) {
+    float64x2_t w1 = vld1q_f64(wa1), w2 = vld1q_f64(wa2), w3 = vld1q_f64(wa3);
+    for (k = 0; k < l1; ++k) {
+      const v4sf *x = cc + 16*k;
+      v4sf *y = ch + 4*k;
+      tr2 = VADD(x[0], x[15]);
+      tr1 = VSUB(x[0], x[15]);
+      tr3 = SVMUL(two, x[7]);
+      tr4 = SVMUL(two, x[8]);
+      y[0]         = VADD(tr2, tr3);
+      y[2*l1ido]   = VSUB(tr2, tr3);
+      y[l1ido]     = VSUB(tr1, tr4);
+      y[3*l1ido]   = VADD(tr1, tr4);
+
+      radb4_pair_neon(x, y, 4, l1ido, 2, w1, w2, w3);
+
+      tr1 = VSUB(x[3], x[11]);
+      tr2 = VADD(x[3], x[11]);
+      ti1 = VADD(x[12], x[4]);
+      ti2 = VSUB(x[12], x[4]);
+      y[3]           = VADD(tr2, tr2);
+      y[3 + l1ido]   = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
+      y[3 + 2*l1ido] = VADD(ti2, ti2);
+      y[3 + 3*l1ido] = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+    }
+    return;
+  }
+#else
+  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti3, ti4;
+#endif
   {
     const v4sf *RESTRICT cc_ = cc, * RESTRICT ch_end = ch + l1ido;
     v4sf *ch_ = ch;
@@ -759,6 +848,14 @@ static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4
   }
   if (ido < 2) return;
   if (ido != 2) {
+#ifdef PFFFT_RADB4_NEON
+    for (k = 0; k < l1ido; k += ido) {
+      for (i = 2; i < ido; i += 2) {
+        radb4_pair_neon(cc + 4*k, ch + k, ido, l1ido, i,
+            vld1q_f64(wa1 + (i-2)), vld1q_f64(wa2 + (i-2)), vld1q_f64(wa3 + (i-2)));
+      }
+    }
+#else
     for (k = 0; k < l1ido; k += ido) {
       const v4sf * RESTRICT pc = (v4sf*)(cc - 1 + 4*k);
       v4sf * RESTRICT ph = (v4sf*)(ch + k + 1);
@@ -794,6 +891,7 @@ static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4
         ph[1] = ci4; ph = ph - 3*l1ido + 2;
       }
     }
+#endif
     if (ido % 2 == 1) return;
   }
   for (k=0; k < l1ido; k+=ido) {
@@ -997,7 +1095,22 @@ static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
   int l2 = n;
   int iw = n-1;
   assert(in != out && work1 != work2);
+#if SOXR_ARM64 && !defined(PFFFT_SIMD_DISABLE)
+  k1 = 1;
+  /* Only change buffer parity when it eliminates the final in-place
+   * copy. The first two radix-4 stages consume 3*1 + 3*4 twiddles. */
+  if (in == work2 && nf >= 2 && ifac[nf+1] == 4 && ifac[nf] == 4) {
+    iw -= 15;
+    l2 /= 16;
+    radf4_join(l2, in, work1, wa + iw);
+    in = work1;
+    out = work2;
+    k1 = 3;
+  }
+  for (; k1 <= nf; ++k1) {
+#else
   for (k1 = 1; k1 <= nf; ++k1) {
+#endif
     int kh = nf - k1;
     int ip = ifac[kh + 2];
     int l1 = l2 / ip;

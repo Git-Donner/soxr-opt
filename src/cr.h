@@ -6,6 +6,12 @@
 
 #define  FIFO_SIZE_T int
 #include "fifo.h"
+#include "soxr-arm.h"
+
+#if SOXR_ARM64 && defined(SOXR_LIB) && !defined(PFFFT_SIMD_DISABLE) && \
+    (WITH_CR64S || (WITH_CR32S && WITH_PFFFT && !AVCODEC_FOUND))
+  #define SOXR_ARM_DFT3
+#endif
 
 typedef void real; /* float or double */
 struct stage;
@@ -55,6 +61,9 @@ typedef union { /* Uint64 in parts */
 
 typedef struct {
   int        dft_length, num_taps, post_peak;
+#ifdef SOXR_ARM_DFT3
+  int        dft3_block; /* Valid samples per output phase, zero for normal FFT. */
+#endif
   void       * dft_forward_setup, * dft_backward_setup;
   real   * coefs;
 } dft_filter_t;
@@ -161,6 +170,9 @@ struct rate {
 
 #if SOXR_ARM_SVE
 stage_fn_t _soxr_sve_poly(bool is_double, int order);
+#if defined(SOXR_ARM_DFT3) && WITH_CR64S
+stage_fn_t _soxr_sve_dft3(void);
+#endif
 #endif
 
 char const * _soxr_init(

@@ -10,6 +10,18 @@
 #include "internal.h"
 #include "cr.h"
 
+#if defined(SOXR_ARM_DFT3) && WITH_CR64S
+#define D3_SVE
+#define D3_STAGE dft3_sve64
+#include "arm-dft3.h"
+#undef D3_SVE
+
+stage_fn_t _soxr_sve_dft3(void)
+{
+  return svcntb() == 32? dft3_sve64 : NULL;
+}
+#endif
+
 #define SOXR_SVE_KERNEL
 #define SIMD_INLINE(T) static __inline T __attribute__((always_inline))
 #define COEFS ((sample_t const *)p->shared->poly_fir_coefs)
